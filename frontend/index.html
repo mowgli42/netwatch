@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>netwatch — Activity</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0d0d0f; color: #e5e7eb; font-family: system-ui, sans-serif; }
+  .card { background: #16161a; border: 1px solid #2a2a2e; border-radius: 12px; }
+  .status-active { color: #22c55e; }
+  .status-stale { color: #eab308; }
+  .status-disconnected { color: #ef4444; }
+  .badge { background: #1f1f23; border: 1px solid #d4a017; color: #d4a017; border-radius: 6px; padding: 2px 8px; font-size: 11px; }
+  .peer-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .dot-active { background: #22c55e; }
+  .dot-stale { background: #eab308; }
+  .dot-disconnected { background: #ef4444; }
+  .tab-active { border-bottom: 2px solid #f59e0b; color: white; }
+</style>
+</head>
+<body class="p-4">
+  <div class="max-w-6xl mx-auto">
+    <!-- Top tabs -->
+    <div class="flex items-center gap-6 mb-4 border-b border-gray-800 pb-2">
+      <div class="flex items-center gap-2 text-gray-400"><span>🛡️</span> Posture</div>
+      <div class="flex items-center gap-2 tab-active px-3 py-1"><span>📈</span> Activity</div>
+    </div>
+
+    <div class="flex gap-4">
+      <!-- Left: Services -->
+      <div class="w-1/2">
+        <div class="flex items-center justify-between mb-3">
+          <label class="flex items-center gap-2 text-sm text-gray-400">
+            <input type="checkbox" class="rounded"> Active only
+          </label>
+          <div class="flex gap-1 text-xs">
+            <button class="px-2 py-1 bg-gray-800 rounded">1h</button>
+            <button class="px-2 py-1 text-gray-500">6h</button>
+            <button class="px-2 py-1 text-gray-500">Day</button>
+            <button class="px-2 py-1 text-gray-500">Week</button>
+          </div>
+        </div>
+        <div id="services" class="space-y-3"></div>
+      </div>
+
+      <!-- Right: Connection history -->
+      <div class="w-1/2 card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold flex items-center gap-2">🕐 Connection history</h2>
+        </div>
+        <div class="flex gap-2 mb-3 text-xs">
+          <span class="px-2 py-1 bg-gray-800 rounded">netflow</span>
+          <span class="px-2 py-1 text-gray-500">1h</span>
+        </div>
+        <div id="netflow" class="space-y-4 text-sm"></div>
+        <p class="text-xs text-gray-500 mt-4">Showing netflow for last 1h</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Block modal (hidden by default) -->
+  <div id="modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center">
+    <div class="card w-96 p-6">
+      <h2 id="modal-ip" class="text-2xl font-bold text-center mb-2">203.0.113.8</h2>
+      <div class="border-t border-gray-700 my-3"></div>
+      <div class="flex items-center gap-2 text-red-500 mb-1">🛡️ Block IP and Block network</div>
+      <p class="text-sm text-gray-400 mb-4">Choose what to block for <span id="modal-ip-sub"></span>.</p>
+      <label class="flex items-start gap-3 p-3 border border-gray-700 rounded mb-2 cursor-pointer">
+        <input type="radio" name="blockmode" value="ip" checked class="mt-1">
+        <div>
+          <div class="font-medium">Block IP</div>
+          <div class="text-xs text-gray-400">Block only this IP address.</div>
+        </div>
+      </label>
+      <label class="flex items-start gap-3 p-3 border border-gray-700 rounded mb-4 cursor-pointer">
+        <input type="radio" name="blockmode" value="network" class="mt-1">
+        <div>
+          <div class="font-medium">Block network</div>
+          <div class="text-xs text-gray-400">Block the entire /24 network.</div>
+        </div>
+      </label>
+      <div class="text-xs text-gray-400 mb-1">📄 NFT RULE</div>
+      <pre id="nft-rule" class="text-xs bg-black/40 p-2 rounded mb-4 overflow-x-auto"></pre>
+      <label class="flex items-center gap-2 mb-4">
+        <input type="checkbox" id="accept" checked class="rounded"> Accept ✓
+      </label>
+      <div class="flex justify-end gap-3">
+        <button onclick="applyBlock()" class="bg-red-600 hover:bg-red-700 px-4 py-2 rounded text-sm font-medium">Apply</button>
+        <button onclick="closeModal()" class="text-gray-400 text-sm">Close</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const API = 'http://127.0.0.1:8000';
+
+async function load() {
+  const [svcRes, nfRes] = await Promise.all([
+    fetch(API + '/api/services').then(r => r.json()),
+    fetch(API + '/api/netflow?range=1h').then(r => r.json()),
+  ]);
+  renderServices(svcRes.services);
+  renderNetflow(nfRes.windows);
+}
+
+function renderServices(services) {
+  const el = document.getElementById('services');
+  el.innerHTML = services.map(s => `
+    <div class="card p-3">
+      <div class="flex justify-between items-start">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="peer-dot dot-active"></span>
+            <span class="font-medium">svc: ${s.name}</span>
+          </div>
+          <div class="text-xs text-gray-500 ml-4">Process · PID ${s.pid}</div>
+        </div>
+        <span class="badge">${s.badge}</span>
+      </div>
+      <div class="mt-2 space-y-1 text-sm">
+        ${s.peers.map(p => `
+          <div class="flex justify-between items-center">
+            <div class="flex items-center">
+              <span class="peer-dot ${p.status === 'active' ? 'dot-active' : p.status === 'stale' ? 'dot-stale' : 'dot-disconnected'}"></span>
+              peer: ${p.ip}
+            </div>
+            <div class="flex items-center gap-4 text-xs">
+              <span class="${p.status === 'active' ? 'status-active' : p.status === 'stale' ? 'status-stale' : 'status-disconnected'}">${p.status}</span>
+              <span class="text-gray-500">${p.last_seen}</span>
+              <button onclick="openBlock('${p.ip}')" class="text-xs text-red-400 hover:underline">block</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderNetflow(windows) {
+  const el = document.getElementById('netflow');
+  el.innerHTML = windows.map(w => `
+    <div>
+      <div class="flex justify-between text-xs text-gray-400 mb-1">
+        <span>${w.window}</span><span>${w.duration}</span>
+      </div>
+      ${w.flows.map(f => `
+        <div class="flex justify-between items-center py-1 border-b border-gray-800 text-xs">
+          <div class="flex items-center gap-2">
+            <span>📄</span>
+            <span>${f.proto}</span>
+            <span>${f.remote}</span>
+          </div>
+          <div class="flex gap-4 text-gray-400">
+            <span>${f.ago}</span>
+            <span>${f.size}</span>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `).join('');
+}
+
+function openBlock(ip) {
+  document.getElementById('modal-ip').textContent = ip;
+  document.getElementById('modal-ip-sub').textContent = ip;
+  updateRule(ip);
+  document.getElementById('modal').classList.remove('hidden');
+}
+function closeModal() {
+  document.getElementById('modal').classList.add('hidden');
+}
+function updateRule(ip) {
+  const mode = document.querySelector('input[name="blockmode"]:checked').value;
+  const rule = mode === 'network'
+    ? `add rule inet snarksentinel input ip saddr ${ip.split('.').slice(0,3).join('.')}.0/24 drop`
+    : `add rule inet snarksentinel input ip saddr ${ip}/32 drop`;
+  document.getElementById('nft-rule').textContent = rule;
+}
+document.querySelectorAll('input[name="blockmode"]').forEach(r => {
+  r.addEventListener('change', () => updateRule(document.getElementById('modal-ip').textContent));
+});
+async function applyBlock() {
+  const ip = document.getElementById('modal-ip').textContent;
+  const mode = document.querySelector('input[name="blockmode"]:checked').value;
+  const res = await fetch(API + '/api/block', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ip, mode, accept: document.getElementById('accept').checked}),
+  });
+  const data = await res.json();
+  alert('Generated rule:\n' + data.rule + '\n\n(Prototype does not apply it.)');
+  closeModal();
+}
+
+load();
+</script>
+</body>
+</html>
