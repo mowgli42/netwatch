@@ -20,6 +20,8 @@ fi
 source "$ROOT/backend/.venv/bin/activate"
 pip -q install -r "$ROOT/backend/requirements.txt"
 
+export NETWATCH_EXTRA_CORS_ORIGINS="http://127.0.0.1:${PORT}"
+
 (
   cd "$ROOT/backend"
   exec uvicorn main:app --host 127.0.0.1 --port "$API_PORT"
